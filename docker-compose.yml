@@ -1,0 +1,54 @@
+services:
+  postgres_airflow:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow_password
+      POSTGRES_DB: airflow
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      retries: 5
+
+  postgres_dw:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: dw_user
+      POSTGRES_PASSWORD: dw_password
+      POSTGRES_DB: gold_dw
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./sql/init_schema.sql:/docker-entrypoint-initdb.d/init_schema.sql
+      - dw_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "dw_user", "-d", "gold_dw"]
+      interval: 5s
+      retries: 5
+
+  airflow:
+    build: .
+    depends_on:
+      postgres_airflow:
+        condition: service_healthy
+      postgres_dw:
+        condition: service_healthy
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow_password@postgres_airflow:5432/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      DW_CONN_STR: postgresql+psycopg2://dw_user:dw_password@postgres_dw:5432/gold_dw
+      PYTHONPATH: /opt/airflow
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./scripts:/opt/airflow/scripts
+      - ./data:/opt/airflow/data
+    ports:
+      - "8081:8080"
+    command: >
+      bash -c "airflow db migrate &&
+               airflow users create --username admin --firstname Admin --lastname User --role Admin --email admin@example.com --password admin || true &&
+               airflow scheduler & airflow webserver"
+
+volumes:
+  dw_pgdata:
